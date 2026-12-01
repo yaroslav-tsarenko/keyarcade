@@ -382,7 +382,9 @@ export function isNewRelease(g: Game, now = new Date()): boolean {
 }
 
 // One title is often listed several times (CD Key, Account, Altergift, one per
-// region). The rail shows each game once — the first listing it meets.
+// region), which filled the new-release views with the same game four times.
+// Listings with the same base title on the same platform count as one game;
+// a PC and a PS5 release of it stay separate.
 function baseTitle(title: string): string {
   return title
     .toLowerCase()
@@ -390,25 +392,37 @@ function baseTitle(title: string): string {
     .trim();
 }
 
-/** Every recent release in the newest slice of the catalogue, newest first. */
-export async function getNewReleases(opts: { platform?: string; genre?: string } = {}): Promise<Game[]> {
-  const { games } = await getCatalogWall({ ...opts, newest: true, pages: NEW_RELEASE_PAGES });
-  return games
-    .filter((g) => isNewRelease(g))
-    .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
+// Which listing represents the game: a plain CD key first (Account and
+// Altergift listings are the supplier's workarounds), then the cheapest.
+function preferListing(a: Game, b: Game): Game {
+  const key = (g: Game) => /\bcd key\b/i.test(g.title);
+  if (key(a) !== key(b)) return key(a) ? a : b;
+  return b.price < a.price ? b : a;
 }
 
-/** One listing per title, games before DLC, for the home rail and hero slot. */
+function oneListingPerGame(games: Game[]): Game[] {
+  const best = new Map<string, Game>();
+  for (const g of games) {
+    const id = `${baseTitle(g.title)}|${g.platform}`;
+    const cur = best.get(id);
+    best.set(id, cur ? preferListing(cur, g) : g);
+  }
+  return [...best.values()];
+}
+
+/** Every recent release in the newest slice of the catalogue, newest first,
+ *  one listing per game. */
+export async function getNewReleases(opts: { platform?: string; genre?: string } = {}): Promise<Game[]> {
+  const { games } = await getCatalogWall({ ...opts, newest: true, pages: NEW_RELEASE_PAGES });
+  return oneListingPerGame(games.filter((g) => isNewRelease(g))).sort((a, b) =>
+    b.releaseDate.localeCompare(a.releaseDate),
+  );
+}
+
+/** Games before DLC for the home rail and hero slot, when there are enough. */
 function railOfNewReleases(games: Game[]): Game[] {
-  const seen = new Set<string>();
-  const unique = games.filter((g) => {
-    const key = baseTitle(g.title);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const full = unique.filter((g) => g.kind === "Game");
-  return full.length >= 6 ? full : unique;
+  const full = games.filter((g) => g.kind === "Game");
+  return full.length >= 6 ? full : games;
 }
 
 // Slugs are `slugify(name, kinguinId)`, so the trailing segment is the id we
