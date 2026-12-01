@@ -14,21 +14,7 @@ const MAX_EUR = 5000;
 
 const digits = (v: string) => v.replace(/\D/g, "");
 
-function luhn(num: string): boolean {
-  let sum = 0;
-  let dbl = false;
-  for (let i = num.length - 1; i >= 0; i--) {
-    let d = Number(num[i]);
-    if (dbl) {
-      d *= 2;
-      if (d > 9) d -= 9;
-    }
-    sum += d;
-    dbl = !dbl;
-  }
-  return sum % 10 === 0;
-}
-
+// Only used to label the card; any number is accepted (no payment provider yet).
 function brandOf(num: string): "Visa" | "Mastercard" | null {
   if (/^4/.test(num)) return "Visa";
   if (/^(5[1-5]|2(2[2-9]|[3-6]\d|7[01]|720))/.test(num)) return "Mastercard";
@@ -76,7 +62,7 @@ export function TopUpCheckout({ balanceEur, initialAmount = 25 }: { balanceEur: 
         : null,
     holder: holder.trim().length < 2 ? "Enter the name shown on the card." : null,
     number:
-      !brand ? "We accept Visa and Mastercard." : raw.length !== 16 || !luhn(raw) ? "Check the card number." : null,
+      raw.length < 12 ? "Check the card number." : null,
     expiry: !expiryValid(expiry) ? "Enter a valid expiry date (MM/YY)." : null,
     cvc: !/^\d{3,4}$/.test(cvc) ? "Enter the 3-digit security code." : null,
   };
@@ -96,7 +82,7 @@ export function TopUpCheckout({ balanceEur, initialAmount = 25 }: { balanceEur: 
       const res = await fetch("/api/account/topup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountEur: amountNum, card: { brand, last4 } }),
+        body: JSON.stringify({ amountEur: amountNum, card: { brand: brand ?? "Card", last4 } }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -107,7 +93,7 @@ export function TopUpCheckout({ balanceEur, initialAmount = 25 }: { balanceEur: 
       setNumber("");
       setExpiry("");
       setCvc("");
-      setDone({ added: amountNum, balance: Number(data.balanceEur), card: `${brand} •••• ${last4}` });
+      setDone({ added: amountNum, balance: Number(data.balanceEur), card: `${brand ?? "Card"} •••• ${last4}` });
       router.refresh();
     } catch {
       setError("Top-up failed. Please try again.");
@@ -225,7 +211,7 @@ export function TopUpCheckout({ balanceEur, initialAmount = 25 }: { balanceEur: 
                   inputMode="numeric"
                   autoComplete="cc-number"
                   value={number}
-                  onChange={(e) => setNumber(digits(e.target.value).slice(0, 16).replace(/(\d{4})(?=\d)/g, "$1 "))}
+                  onChange={(e) => setNumber(digits(e.target.value).slice(0, 19).replace(/(\d{4})(?=\d)/g, "$1 "))}
                   placeholder="1234 5678 9012 3456"
                   className="w-full bg-transparent py-2.5 text-sm font-medium tabular-nums text-ink outline-none placeholder:text-ink-muted/60"
                 />

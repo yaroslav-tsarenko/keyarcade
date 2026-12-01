@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   };
   const brand = body.card?.brand;
   const last4 = body.card?.last4;
-  if ((brand !== "Visa" && brand !== "Mastercard") || typeof last4 !== "string" || !/^\d{4}$/.test(last4)) {
+  if ((brand !== "Visa" && brand !== "Mastercard" && brand !== "Card") || typeof last4 !== "string" || !/^\d{4}$/.test(last4)) {
     return NextResponse.json({ error: "Enter your card details to top up." }, { status: 400 });
   }
   const amount = Number(body.amountEur);
