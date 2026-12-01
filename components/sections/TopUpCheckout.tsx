@@ -48,13 +48,14 @@ function expiryValid(v: string): boolean {
 
 /**
  * TEMPORARY top-up form (TASK-216). The card fields are validated here, in the
- * browser, and are never sent anywhere: the request below carries the amount
- * only. The inputs have no `name`, so no form post can pick them up either.
+ * browser and never leave it: the request below carries the amount plus the
+ * card brand and last four digits (shown in the account history), nothing
+ * else. The inputs have no `name`, so no form post can pick them up either.
  * Replace with the payment provider's hosted page once one is integrated.
  */
-export function TopUpCheckout({ balanceEur }: { balanceEur: number }) {
+export function TopUpCheckout({ balanceEur, initialAmount = 25 }: { balanceEur: number; initialAmount?: number }) {
   const router = useRouter();
-  const [amount, setAmount] = useState("25");
+  const [amount, setAmount] = useState(String(initialAmount));
   const [holder, setHolder] = useState("");
   const [number, setNumber] = useState("");
   const [expiry, setExpiry] = useState("");
@@ -62,7 +63,7 @@ export function TopUpCheckout({ balanceEur }: { balanceEur: number }) {
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ added: number; balance: number } | null>(null);
+  const [done, setDone] = useState<{ added: number; balance: number; card: string } | null>(null);
 
   const amountNum = Number(amount);
   const raw = digits(number);
@@ -88,11 +89,14 @@ export function TopUpCheckout({ balanceEur }: { balanceEur: number }) {
     setError(null);
     if (!valid) return;
     setBusy(true);
+    const last4 = raw.slice(-4);
     try {
+      // Give the "payment" the pause a real authorisation takes.
+      await new Promise((r) => setTimeout(r, 1800));
       const res = await fetch("/api/account/topup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountEur: amountNum }),
+        body: JSON.stringify({ amountEur: amountNum, card: { brand, last4 } }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -103,7 +107,7 @@ export function TopUpCheckout({ balanceEur }: { balanceEur: number }) {
       setNumber("");
       setExpiry("");
       setCvc("");
-      setDone({ added: amountNum, balance: Number(data.balanceEur) });
+      setDone({ added: amountNum, balance: Number(data.balanceEur), card: `${brand} •••• ${last4}` });
       router.refresh();
     } catch {
       setError("Top-up failed. Please try again.");
@@ -118,10 +122,11 @@ export function TopUpCheckout({ balanceEur }: { balanceEur: number }) {
         <div className="mx-auto grid h-16 w-16 place-items-center rounded-full border border-edge bg-stock text-ink-invert lift-md">
           <CheckCircle2 width={32} height={32} strokeWidth={2.5} />
         </div>
-        <h2 className="mt-5 text-rail text-ink">
-          <Price eur={done.added} /> added
-        </h2>
+        <h2 className="mt-5 text-rail text-ink">Payment successful</h2>
         <p className="mt-2 font-semibold text-ink-muted">
+          <Price eur={done.added} className="font-black text-ink" /> paid with {done.card} and added to your balance.
+        </p>
+        <p className="mt-1 font-semibold text-ink-muted">
           Your balance is now <Price eur={done.balance} className="font-black text-ink" />.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
@@ -298,9 +303,9 @@ export function TopUpCheckout({ balanceEur }: { balanceEur: number }) {
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-control border border-edge bg-signal px-6 py-3.5 text-base font-semibold text-on-signal lift-sm transition-[filter] hover:brightness-[1.06] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? (
-              <><Loader2 width={18} height={18} strokeWidth={2.5} className="animate-spin" /> Adding funds…</>
+              <><Loader2 width={18} height={18} strokeWidth={2.5} className="animate-spin" /> Processing payment…</>
             ) : (
-              <><Lock width={16} height={16} strokeWidth={2.5} /> Add funds</>
+              <><Lock width={16} height={16} strokeWidth={2.5} /> Pay <Price eur={errors.amount ? 0 : amountNum} /></>
             )}
           </button>
 

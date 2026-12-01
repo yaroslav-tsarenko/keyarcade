@@ -2,36 +2,21 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import { CreditCard } from "lucide-react";
 
 const PRESETS = [10, 25, 50, 100];
 
 export function TopUp() {
   const router = useRouter();
   const [amount, setAmount] = useState("25");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const amountNum = Number(amount);
+  const valid = Number.isFinite(amountNum) && amountNum >= 1 && amountNum <= 5000;
 
-  async function submit() {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/account/topup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountEur: Number(amount) }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Top-up failed.");
-        return;
-      }
-      router.refresh();
-    } catch {
-      setError("Top-up failed. Try again.");
-    } finally {
-      setBusy(false);
-    }
+  // Funds are only added after the card step on /checkout — this widget just
+  // picks the amount and sends the user there.
+  function submit() {
+    if (!valid) return;
+    router.push(`/checkout?amount=${encodeURIComponent(String(amountNum))}`);
   }
 
   return (
@@ -66,13 +51,13 @@ export function TopUp() {
         <button
           type="button"
           onClick={submit}
-          disabled={busy}
+          disabled={!valid}
           className="inline-flex items-center gap-1.5 rounded-control border border-edge bg-signal px-4 py-2 text-sm font-semibold text-on-signal lift-sm disabled:opacity-60"
         >
-          <Plus width={16} height={16} strokeWidth={3} /> {busy ? "Adding…" : "Add funds"}
+          <CreditCard width={16} height={16} strokeWidth={2.5} /> Pay by card
         </button>
       </div>
-      {error && <p className="mt-2 text-xs font-bold text-signal-deep">{error}</p>}
+      {!valid && <p className="mt-2 text-xs font-bold text-signal-deep">Enter an amount between €1 and €5000.</p>}
     </div>
   );
 }

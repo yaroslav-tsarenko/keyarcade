@@ -12,8 +12,14 @@ export const metadata: Metadata = {
 // balance until a payment provider is integrated. The cart checkout it
 // replaced lives on in components/sections/CheckoutForm.tsx — render that here
 // again to restore it.
-export default async function CheckoutPage() {
-  const user = await getCurrentUser();
+export default async function CheckoutPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ amount?: string }>;
+}) {
+  const [user, sp] = await Promise.all([getCurrentUser(), searchParams]);
+  const asked = Number(sp.amount);
+  const initialAmount = Number.isFinite(asked) && asked >= 1 && asked <= 5000 ? asked : 25;
 
   return (
     <div className="mx-auto max-w-[1100px] px-4 py-8 md:px-6 md:py-10">
@@ -23,7 +29,7 @@ export default async function CheckoutPage() {
       </header>
 
       {user ? (
-        <TopUpCheckout balanceEur={Number(user.balance_eur)} />
+        <TopUpCheckout balanceEur={Number(user.balance_eur)} initialAmount={initialAmount} />
       ) : (
         <div className="mx-auto max-w-xl py-12 text-center">
           <div className="mx-auto grid h-20 w-20 place-items-center rounded-tile border border-edge bg-preorder-tint lift-md">
