@@ -106,6 +106,21 @@ export function isRestrictedListing(p: { name: string; region: string }): boolea
   return isRestrictedText(p.name) || isRestrictedText(p.region);
 }
 
+// Product lines we no longer carry, whatever the region:
+// - Vouchers (TASK-213): "Crypto Voucher (BTC)", "… Uplay Voucher",
+//   "FootballCoin … Voucher" — stored-value and crypto codes, not game keys.
+// - GTA Online cash (TASK-215): Rockstar's terms forbid reselling in-game
+//   currency, so every Shark / Cash Card — standalone or bundled with GTA V —
+//   goes. Matched only on GTA titles: EA's "Origin Cash Card" wallet top-ups
+//   and the plain GTA Online / GTA V keys stay listed.
+const VOUCHER = /\bvouchers?\b/i;
+const GTA_TITLE = /\b(grand theft auto|gta)\b/i;
+const GTA_CASH = /\bshark\b.*\bcard\b|\bcash\s+card\b|\$\s?\d[\d,]*/i;
+
+function isDiscontinued(name: string): boolean {
+  return VOUCHER.test(name) || (GTA_TITLE.test(name) && GTA_CASH.test(name));
+}
+
 function mapRegion(raw: string): Region | null {
   const r = raw.toLowerCase();
   if (SANCTIONED_REGION_TERMS.some((t) => r.includes(t))) return null;
@@ -210,11 +225,12 @@ function retail(costEur: number): number {
 }
 
 // Returns null when the product cannot lawfully or honestly be listed — a
-// sanctioned activation region, or an RU/BY/CIS/VPN-locked key. Callers drop
-// those rather than showing them, so search, rails, recommendations, wishlist
-// and direct product links all lose them at once.
+// sanctioned activation region, an RU/BY/CIS/VPN-locked key, or a product line
+// we have discontinued (vouchers, GTA cash cards). Callers drop those rather
+// than showing them, so search, rails, recommendations, wishlist and direct
+// product links all lose them at once.
 function toGame(p: KinguinProduct): Game | null {
-  if (isRestrictedListing(p)) return null;
+  if (isRestrictedListing(p) || isDiscontinued(p.name)) return null;
   const region = mapRegion(p.region);
   if (!region) return null;
   const h = hash(p.id);
@@ -233,6 +249,7 @@ function toGame(p: KinguinProduct): Game | null {
     // 0 means "the supplier did not tell us". Substituting the current year
     // would print a guess as a fact on the product page.
     releaseYear: p.releaseDate ? new Date(p.releaseDate).getFullYear() : 0,
+    releaseDate: p.releaseDate ? p.releaseDate.slice(0, 10) : "",
     hue: HUES[h % HUES.length],
     tagline: toTagline(p.description),
     image: p.coverImage ?? p.screenshots[0] ?? null,
@@ -259,6 +276,8 @@ export interface CatalogQuery {
   platform?: string;
   genre?: string;
   q?: string;
+  /** Most recently listed first (Kinguin's newest ids) instead of oldest. */
+  newest?: boolean;
 }
 
 // Our canonical platform names differ from the exact strings Kinguin filters on
@@ -290,7 +309,7 @@ const KINGUIN_GENRE: Record<string, string> = {
 export async function getCatalog(
   opts: CatalogQuery | number = {},
 ): Promise<{ games: Game[]; live: boolean; total: number }> {
-  const { limit = 48, page: pageNo = 1, platform, genre, q } =
+  const { limit = 48, page: pageNo = 1, platform, genre, q, newest } =
     typeof opts === "number" ? { limit: opts } : opts;
   if (!isKinguinConfigured()) return { games: [], live: false, total: 0 };
   try {
@@ -302,6 +321,7 @@ export async function getCatalog(
       platform: kinguinPlatform,
       genre: kinguinGenre,
       name: q,
+      ...(newest ? { sortBy: "kinguinId", sortType: "desc" as const } : {}),
     });
     const games = page.items
       .filter((i) => i.priceEur > 0 && i.qty > 0)
@@ -329,10 +349,10 @@ export const WALL_PAGES = 5;
 export async function getCatalogWall(
   opts: Omit<CatalogQuery, "page" | "limit"> & { pages?: number; pageSize?: number } = {},
 ): Promise<{ games: Game[]; total: number }> {
-  const { pages = WALL_PAGES, pageSize = CATALOG_PAGE_SIZE, platform, genre, q } = opts;
+  const { pages = WALL_PAGES, pageSize = CATALOG_PAGE_SIZE, platform, genre, q, newest } = opts;
   const results = await Promise.all(
     Array.from({ length: pages }, (_, i) =>
-      getCatalog({ limit: pageSize, page: i + 1, platform, genre, q }),
+      getCatalog({ limit: pageSize, page: i + 1, platform, genre, q, newest }),
     ),
   );
   const bySlug = new Map<string, Game>();
@@ -340,6 +360,55 @@ export async function getCatalogWall(
   const games = [...bySlug.values()];
   const total = Math.max(results[0]?.total ?? 0, games.length);
   return { games, total };
+}
+
+// New releases (TASK-214). Kinguin's default order is oldest id first, so the
+// home pool is mostly 2009–2013 back catalogue and a "newest" sort over it
+// surfaced decade-old games. Its API cannot sort or filter by release date
+// (only `kinguinId` / `updatedAt`), but the newest ids are the newest
+// listings, so the recent releases are pulled from there and screened by the
+// supplier's own release date.
+const NEW_RELEASE_WINDOW_DAYS = 365;
+const NEW_RELEASE_PAGES = 10;
+const PRE_ORDER = /\bpre-?order\b/i;
+
+/** Released within the last year, and actually out: the Delivery Policy says
+ *  we sell nothing that cannot be delivered now, so pre-orders do not count. */
+export function isNewRelease(g: Game, now = new Date()): boolean {
+  if (!g.releaseDate || PRE_ORDER.test(g.title)) return false;
+  const today = now.toISOString().slice(0, 10);
+  const from = new Date(now.getTime() - NEW_RELEASE_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return g.releaseDate <= today && g.releaseDate >= from;
+}
+
+// One title is often listed several times (CD Key, Account, Altergift, one per
+// region). The rail shows each game once — the first listing it meets.
+function baseTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/\s+(eu|us|na|uk|latam|row|global|pc|ps4|ps5|xbox|nintendo|steam|epic|gog|cd key|account|altergift)\b.*$/, "")
+    .trim();
+}
+
+/** Every recent release in the newest slice of the catalogue, newest first. */
+export async function getNewReleases(opts: { platform?: string; genre?: string } = {}): Promise<Game[]> {
+  const { games } = await getCatalogWall({ ...opts, newest: true, pages: NEW_RELEASE_PAGES });
+  return games
+    .filter((g) => isNewRelease(g))
+    .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
+}
+
+/** One listing per title, games before DLC, for the home rail and hero slot. */
+function railOfNewReleases(games: Game[]): Game[] {
+  const seen = new Set<string>();
+  const unique = games.filter((g) => {
+    const key = baseTitle(g.title);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const full = unique.filter((g) => g.kind === "Game");
+  return full.length >= 6 ? full : unique;
 }
 
 // Slugs are `slugify(name, kinguinId)`, so the trailing segment is the id we
@@ -379,7 +448,7 @@ export async function resolveCheckoutLine(
 // the cart: a key that was in someone's cart, or reached via an old direct
 // link, before it was pulled must not be sellable.
 export async function isSellable(productId: string, name: string): Promise<boolean> {
-  if (isRestrictedText(name)) return false;
+  if (isRestrictedText(name) || isDiscontinued(name)) return false;
   if (!isKinguinConfigured()) return true;
   const product = await getProduct(productId);
   return product !== null && toGame(product) !== null;
@@ -431,11 +500,14 @@ const HOME_PAGE_SIZE = 100;
 
 export async function getHomeData(): Promise<HomeData> {
   // Pull several pages in parallel and merge into one de-duplicated pool.
-  const pages = await Promise.all(
-    Array.from({ length: HOME_PAGES }, (_, i) =>
-      getCatalog({ limit: HOME_PAGE_SIZE, page: i + 1 }),
+  const [pages, newReleases] = await Promise.all([
+    Promise.all(
+      Array.from({ length: HOME_PAGES }, (_, i) =>
+        getCatalog({ limit: HOME_PAGE_SIZE, page: i + 1 }),
+      ),
     ),
-  );
+    getNewReleases().then(railOfNewReleases),
+  ]);
   const bySlug = new Map<string, Game>();
   for (const p of pages) for (const g of p.games) if (!bySlug.has(g.slug)) bySlug.set(g.slug, g);
   const games = [...bySlug.values()];
@@ -458,7 +530,9 @@ export async function getHomeData(): Promise<HomeData> {
 
   const rest = pool.filter((g) => g.slug !== headline.slug);
   const deals = rest.filter((g) => discountPct(g) > 0).sort((a, b) => discountPct(b) - discountPct(a));
-  const fresh = [...rest].sort((a, b) => b.releaseYear - a.releaseYear);
+  // Only titles the supplier dates within the last year count as new; with
+  // none in stock the slot and rail stay empty rather than showing old games.
+  const fresh = newReleases.filter((g) => g.slug !== headline.slug && g.image);
 
   // "Up next" tiles are labelled from what the product actually is — a slot is
   // skipped rather than filled with something that does not fit the label.
@@ -500,7 +574,7 @@ export async function getHomeData(): Promise<HomeData> {
   const underTen = (cheap.length >= 6 ? cheap.sort((a, b) => a.price - b.price) : cheapest).slice(0, 12);
   underTen.forEach((g) => used.add(g.slug));
 
-  const freshRail = rest.filter(notUsed).sort((a, b) => b.releaseYear - a.releaseYear).slice(0, 12);
+  const freshRail = fresh.filter(notUsed).slice(0, 12);
   freshRail.forEach((g) => used.add(g.slug));
 
   // Rating/reviews aren't carried by the live feed, so the "chart" leads with

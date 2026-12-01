@@ -46,6 +46,8 @@ export interface Game {
   rating: number; // 0–5, 0 when the supplier carries no rating
   reviews: number;
   releaseYear: number;
+  /** ISO date (YYYY-MM-DD) from the supplier, "" when it gave none. */
+  releaseDate: string;
   featured?: boolean;
   // deterministic art palette used when there is no cover image
   hue: [string, string]; // [base, accent] hex

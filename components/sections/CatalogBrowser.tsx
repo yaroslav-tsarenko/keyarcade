@@ -233,7 +233,9 @@ export function CatalogBrowser({
         list = [...list].sort((a, b) => b.price - a.price);
         break;
       case "Newest":
-        list = [...list].sort((a, b) => b.releaseYear - a.releaseYear);
+        // Full date, not just the year, so this month's release leads; an
+        // undated listing ("") sorts last.
+        list = [...list].sort((a, b) => (b.releaseDate ?? "").localeCompare(a.releaseDate ?? ""));
         break;
       default:
         break;

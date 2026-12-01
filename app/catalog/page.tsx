@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getCatalogWall, WALL_PAGES } from "@/lib/catalog";
+import { getCatalogWall, getNewReleases, WALL_PAGES } from "@/lib/catalog";
 import { PLATFORMS, GENRES, KINDS, type Platform, type Genre, type ProductKind } from "@/lib/catalog-types";
 import { CatalogBrowser, type Sort } from "@/components/sections/CatalogBrowser";
 
@@ -47,7 +47,14 @@ export default async function CatalogPage({
   // platform tile, a genre chip) is drawn from the full 120k+ catalogue, not
   // carved out of one small page. Pull several pages deep so the wall is
   // hundreds of keys and the client-side filters have real breadth to work with.
-  const wall = await getCatalogWall({ platform, genre, q: effectiveQ });
+  //
+  // "New releases" is its own pull: the newest listings, kept only when the
+  // supplier dates them within the last year. That set is complete as loaded,
+  // so its count is exact and there is no deeper page to fetch.
+  const newOnly = sp.sort === "new" && !q;
+  const wall = newOnly
+    ? await getNewReleases({ platform, genre }).then((games) => ({ games, total: games.length }))
+    : await getCatalogWall({ platform, genre, q: effectiveQ });
   // Kinguin has already narrowed the wall to this genre. Re-applying the local
   // genre facet on top would drop titles our own mapper files elsewhere — and
   // relabelling them to match the facet would be inventing product data — so
@@ -96,7 +103,7 @@ export default async function CatalogPage({
           key={browserKey}
           games={games}
           total={wall.total}
-          query={{ platform, genre, q: effectiveQ }}
+          query={newOnly ? undefined : { platform, genre, q: effectiveQ }}
           loadedPages={WALL_PAGES}
           initialPlatform={platform}
           initialGenre={undefined}
