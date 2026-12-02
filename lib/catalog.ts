@@ -118,14 +118,14 @@ const GTA_TITLE = /\b(grand theft auto|gta)\b/i;
 const GTA_CASH = /\bshark\b.*\bcard\b|\bcash\s+card\b|\$\s?\d[\d,]*/i;
 
 // - Money and payment cards (TASK-218): e-wallet and payment-system top-ups
-//   (Payz, AstroPay, Neosurf, PayPal, Skrill…), every Rewarble / Evixcard
+//   (Payz, AstroPay, Neosurf, PayPal, Skrill, iCash.one…), every Rewarble / Evixcard
 //   stored-value card, crypto cards (Binance, BitJem, Gift Me Crypto…) and
 //   prepaid Visa / Mastercard / Amex. These are cash equivalents, not games.
 //   Store gift cards (Amazon, Zalando…) and platform wallets (Steam, PSN,
 //   Xbox, Google Play…) stay. Each rule needs a card-like word in the title
 //   so games such as "Bitcoin Miner Steam CD Key" are never caught.
 const PAYMENT_BRAND =
-  /\b(rewarble|rewup|evixcard|payz|astropay|binance|neosurf|bitjem|gift me crypto|bitnovo|bitcard|bitsa|azteco|coinsbee|coinbase|kraken|bybit|okx|kucoin|gate\.io|digizani|paypal|skrill|neteller|paysafecard|flexepin|cashlib|cashtocode|transcash|toneo|perfect money|mifinity|jeton|ecopayz|ecovoucher|revolut|payeer|volet|advcash|webmoney|paysera|venmo|blue prepaid|flexicard|rixty|vanilla (visa|mastercard)|alipay|wechat (wallet|pay)|touch n go|au pay|quo card pay|smile pay|maxicard|crypto fund trader)\b/i;
+  /\b(rewarble|rewup|evixcard|payz|astropay|binance|neosurf|bitjem|gift me crypto|bitnovo|bitcard|bitsa|azteco|coinsbee|coinbase|kraken|bybit|okx|kucoin|gate\.io|digizani|paypal|skrill|neteller|paysafecard|flexepin|cashlib|cashtocode|transcash|toneo|perfect money|mifinity|jeton|ecopayz|ecovoucher|revolut|payeer|volet|advcash|webmoney|paysera|venmo|blue prepaid|flexicard|rixty|vanilla (visa|mastercard)|alipay|wechat (wallet|pay)|touch n go|au pay|quo card pay|smile pay|maxicard|icash(\.one)?|truemoney|maya ewallet|crypto fund trader)\b/i;
 const CRYPTO_COIN =
   /\b(crypto|bitcoin|btc|eth|ethereum|usdt|usdc|tether|ltc|litecoin|doge|dogecoin|sol|solana|xrp)\b/i;
 const PREPAID_CARD = /\b(visa|mastercard|american express|amex)\b|\bpcs\s+(mastercard|card|top)/i;
