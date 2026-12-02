@@ -117,8 +117,31 @@ const VOUCHER = /\bvouchers?\b/i;
 const GTA_TITLE = /\b(grand theft auto|gta)\b/i;
 const GTA_CASH = /\bshark\b.*\bcard\b|\bcash\s+card\b|\$\s?\d[\d,]*/i;
 
+// - Money and payment cards (TASK-218): e-wallet and payment-system top-ups
+//   (Payz, AstroPay, Neosurf, PayPal, Skrill…), every Rewarble / Evixcard
+//   stored-value card, crypto cards (Binance, BitJem, Gift Me Crypto…) and
+//   prepaid Visa / Mastercard / Amex. These are cash equivalents, not games.
+//   Store gift cards (Amazon, Zalando…) and platform wallets (Steam, PSN,
+//   Xbox, Google Play…) stay. Each rule needs a card-like word in the title
+//   so games such as "Bitcoin Miner Steam CD Key" are never caught.
+const PAYMENT_BRAND =
+  /\b(rewarble|rewup|evixcard|payz|astropay|binance|neosurf|bitjem|gift me crypto|bitnovo|bitcard|bitsa|azteco|coinsbee|coinbase|kraken|bybit|okx|kucoin|gate\.io|digizani|paypal|skrill|neteller|paysafecard|flexepin|cashlib|cashtocode|transcash|toneo|perfect money|mifinity|jeton|ecopayz|ecovoucher|revolut|payeer|volet|advcash|webmoney|paysera|venmo|blue prepaid|flexicard|rixty|vanilla (visa|mastercard)|alipay|wechat (wallet|pay)|touch n go|au pay|quo card pay|smile pay|maxicard|crypto fund trader)\b/i;
+const CRYPTO_COIN =
+  /\b(crypto|bitcoin|btc|eth|ethereum|usdt|usdc|tether|ltc|litecoin|doge|dogecoin|sol|solana|xrp)\b/i;
+const PREPAID_CARD = /\b(visa|mastercard|american express|amex)\b|\bpcs\s+(mastercard|card|top)/i;
+// A card-like word, or a face value ("$10", "€ 25", "100 CAD", "USD 50").
+const CARD_LIKE =
+  /gift\s*card|gift\s*code|\bcard\b|voucher|prepaid|top[-\s]?up|e-?reward|recharge|wallet|[€$£¥₹₺]\s?\d|\b\d+\s?(eur|usd|gbp|cad|aud|nzd|chf|pln|try|brl|jpy|krw|cny|inr|myr|sgd|hkd|mxn|zar|aed|sar|sek|nok|dkk|czk|huf|idr|php|thb|twd|cop)\b|\b(eur|usd|gbp|cad|aud|nzd|chf|pln|try|brl|jpy|krw|cny|inr|myr|sgd|hkd|mxn|zar|aed|sar|sek|nok|dkk|czk|huf|idr|php|thb|twd|cop)\s?\d/i;
+const GAME_LIKE = /\b(steam|cd key|dlc|soundtrack|academy|course|pc|xbox|ps[45]|nintendo|origin|epic games|gog)\b/i;
+
+function isMoneyCard(name: string): boolean {
+  if (!CARD_LIKE.test(name)) return false;
+  if (PAYMENT_BRAND.test(name)) return true;
+  return (CRYPTO_COIN.test(name) || PREPAID_CARD.test(name)) && !GAME_LIKE.test(name);
+}
+
 function isDiscontinued(name: string): boolean {
-  return VOUCHER.test(name) || (GTA_TITLE.test(name) && GTA_CASH.test(name));
+  return VOUCHER.test(name) || (GTA_TITLE.test(name) && GTA_CASH.test(name)) || isMoneyCard(name);
 }
 
 function mapRegion(raw: string): Region | null {
