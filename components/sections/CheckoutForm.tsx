@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Lock, Loader2, AlertCircle, Mail, KeyRound, CheckCircle2, ShoppingBag } from "lucide-react";
+import { Lock, Loader2, AlertCircle, Mail, Calendar, CreditCard, Smartphone, KeyRound, CheckCircle2, ShoppingBag } from "lucide-react";
 import { PosterArt } from "@/components/ui/PosterArt";
 import { Price } from "@/components/ui/Price";
 import { PaymentMarks } from "@/components/ui/PaymentMarks";
@@ -16,10 +16,29 @@ interface IssuedKey {
   key: string;
 }
 
-export function CheckoutForm() {
+type PaymentMethodChoice = "BASIC_CARD" | "APPLEPAY";
+
+function isAdultBirthDate(value: string): { valid: boolean; underage: boolean } {
+  if (!value.trim()) return { valid: false, underage: false };
+  const born = new Date(value.trim());
+  if (Number.isNaN(born.getTime())) return { valid: false, underage: false };
+  const eighteenth = new Date(born.getFullYear() + 18, born.getMonth(), born.getDate());
+  if (eighteenth > new Date()) return { valid: false, underage: true };
+  return { valid: true, underage: false };
+}
+
+export function CheckoutForm({
+  initialEmail = "",
+  initialBirthDate = "",
+}: {
+  initialEmail?: string;
+  initialBirthDate?: string;
+}) {
   const { currency } = useCurrency();
   const { lines, subtotalEur, promo, discountEur, totalEur, clear, ready } = useCart();
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
+  const [birthDate, setBirthDate] = useState(initialBirthDate);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodChoice>("BASIC_CARD");
   const [agree, setAgree] = useState(false);
   const [waiveWithdrawal, setWaiveWithdrawal] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -29,6 +48,8 @@ export function CheckoutForm() {
 
   const emailValid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
   const emailError = touched && !emailValid;
+  const dobCheck = isAdultBirthDate(birthDate);
+  const dobError = touched && !dobCheck.valid;
 
   const total = totalEur;
 
@@ -44,7 +65,7 @@ export function CheckoutForm() {
           ? `A single order is capped at €${PURCHASE_LIMITS.maxOrderValueEur}.`
           : null;
 
-  const canOrder = emailValid && agree && waiveWithdrawal && !limitError && lines.length > 0;
+  const canOrder = emailValid && dobCheck.valid && agree && waiveWithdrawal && !limitError && lines.length > 0;
 
   async function placeOrder() {
     setTouched(true);
@@ -56,6 +77,8 @@ export function CheckoutForm() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email: email.trim(),
+        birthDate: birthDate.trim(),
+        paymentMethod,
         currency,
         // Recorded with the order as proof the consumer asked for immediate
         // delivery before the key was issued.
@@ -74,12 +97,16 @@ export function CheckoutForm() {
     });
     setLoading(false);
     if (!res.ok) {
-      setError((await res.json()).error ?? "Order failed");
+      setError((await res.json().catch(() => ({}))).error ?? "Order failed");
       return;
     }
     const data = await res.json();
+    if (data.redirectUrl) {
+      window.location.href = data.redirectUrl;
+      return;
+    }
     clear();
-    setDone({ orderId: data.orderId, keys: data.keys });
+    setDone({ orderId: data.orderId, keys: data.keys ?? [] });
   }
 
   // Nothing to pay for — steer the shopper back to the shelf instead of a
@@ -134,23 +161,43 @@ export function CheckoutForm() {
       <div className="flex flex-col gap-8">
         <section>
           <h2 className="text-2xl text-ink">1 · Where do we send the keys?</h2>
-          <div className="mt-4 max-w-md">
-            <label htmlFor="email" className="eyebrow mb-2 block">
-              Email address
-            </label>
-            <div className={`flex items-center gap-2 rounded-control border-2 bg-[var(--glass)] px-3 lift-sm ${emailError ? "border-flame" : "border-ink"}`}>
-              <Mail width={17} height={17} className={emailError ? "text-signal-deep" : "text-ink-muted"} />
-              <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-                onBlur={() => setTouched(true)} aria-invalid={emailError}
-                placeholder="you@example.com"
-                className="w-full bg-transparent py-2.5 text-sm font-medium outline-none placeholder:text-ink-muted/60" />
+          <div className="mt-4 grid max-w-md gap-4">
+            <div>
+              <label htmlFor="email" className="eyebrow mb-2 block">
+                Email address
+              </label>
+              <div className={`flex items-center gap-2 rounded-control border-2 bg-[var(--glass)] px-3 lift-sm ${emailError ? "border-flame" : "border-ink"}`}>
+                <Mail width={17} height={17} className={emailError ? "text-signal-deep" : "text-ink-muted"} />
+                <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                  onBlur={() => setTouched(true)} aria-invalid={emailError}
+                  placeholder="you@example.com"
+                  className="w-full bg-transparent py-2.5 text-sm font-medium outline-none placeholder:text-ink-muted/60" />
+              </div>
+              {emailError && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-xs font-bold text-signal-deep">
+                  <AlertCircle width={14} height={14} strokeWidth={2.5} />
+                  Enter a valid email so we can deliver your keys.
+                </p>
+              )}
             </div>
-            {emailError && (
-              <p className="mt-1.5 flex items-center gap-1.5 text-xs font-bold text-signal-deep">
-                <AlertCircle width={14} height={14} strokeWidth={2.5} />
-                Enter a valid email so we can deliver your keys.
-              </p>
-            )}
+
+            <div>
+              <label htmlFor="birthDate" className="eyebrow mb-2 block">
+                Date of birth
+              </label>
+              <div className={`flex items-center gap-2 rounded-control border-2 bg-[var(--glass)] px-3 lift-sm ${dobError ? "border-flame" : "border-ink"}`}>
+                <Calendar width={17} height={17} className={dobError ? "text-signal-deep" : "text-ink-muted"} />
+                <input id="birthDate" type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)}
+                  onBlur={() => setTouched(true)} aria-invalid={dobError}
+                  className="w-full bg-transparent py-2.5 text-sm font-medium outline-none" />
+              </div>
+              {dobError && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-xs font-bold text-signal-deep">
+                  <AlertCircle width={14} height={14} strokeWidth={2.5} />
+                  {dobCheck.underage ? "You must be 18 or older to place an order." : "Enter your date of birth."}
+                </p>
+              )}
+            </div>
           </div>
         </section>
 
@@ -159,11 +206,32 @@ export function CheckoutForm() {
             where Strong Customer Authentication (3-D Secure) is applied. */}
         <section>
           <h2 className="text-2xl text-ink">2 · Payment</h2>
-          <p className="mt-2 max-w-md text-sm font-semibold text-ink-muted">
-            When you place the order you are taken to our payment provider&apos;s
-            secure page to enter your card details and complete 3-D Secure
-            authentication. Your card number is never entered on, sent to or
-            stored by this website.
+          <div className="mt-4 flex max-w-md flex-wrap gap-2.5">
+            {[
+              { id: "BASIC_CARD" as const, label: "Card (Visa / Mastercard)", icon: CreditCard },
+              { id: "APPLEPAY" as const, label: "Apple Pay", icon: Smartphone },
+            ].map((m) => {
+              const Icon = m.icon;
+              const active = paymentMethod === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPaymentMethod(m.id)}
+                  className={`flex items-center gap-2 rounded-control border border-edge px-4 py-2.5 text-sm font-bold lift-sm transition-[filter] hover:brightness-[1.06] ${
+                    active ? "bg-ink text-ink-invert" : "bg-[var(--glass)] text-ink"
+                  }`}
+                >
+                  <Icon width={16} height={16} strokeWidth={2.5} />
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-3 max-w-md text-sm font-semibold text-ink-muted">
+            {paymentMethod === "APPLEPAY"
+              ? "When you place the order you are taken to our payment provider's secure page to authorize the payment with Apple Pay."
+              : "When you place the order you are taken to our payment provider's secure page to enter your card details and complete 3-D Secure authentication. Your card number is never entered on, sent to or stored by this website."}
           </p>
           <PaymentMarks className="mt-3" />
           <p className="mt-3 max-w-md text-sm font-semibold text-ink-muted">
