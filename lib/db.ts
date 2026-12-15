@@ -51,12 +51,32 @@ function ensureSchema(sql: NeonQueryFunction<false, false>): Promise<void> {
       )`;
     await sql`
       CREATE TABLE IF NOT EXISTS orders (
+        id             text PRIMARY KEY,
+        user_id        integer REFERENCES users(id) ON DELETE SET NULL,
+        email          text NOT NULL,
+        birth_date     text,
+        total_eur      double precision NOT NULL,
+        currency       text NOT NULL,
+        status         text NOT NULL DEFAULT 'paid',
+        payment_id     text,
+        payment_method text,
+        promo_code     text,
+        discount_eur   double precision NOT NULL DEFAULT 0,
+        created_at     timestamptz NOT NULL DEFAULT now()
+      )`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS birth_date text`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_id text`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method text`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_code text`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_eur double precision NOT NULL DEFAULT 0`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS topups (
         id         text PRIMARY KEY,
-        user_id    integer REFERENCES users(id) ON DELETE SET NULL,
-        email      text NOT NULL,
-        total_eur  double precision NOT NULL,
-        currency   text NOT NULL,
-        status     text NOT NULL DEFAULT 'paid',
+        user_id    integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        amount_eur double precision NOT NULL,
+        currency   text NOT NULL DEFAULT 'EUR',
+        payment_id text,
+        status     text NOT NULL DEFAULT 'pending',
         created_at timestamptz NOT NULL DEFAULT now()
       )`;
     await sql`
