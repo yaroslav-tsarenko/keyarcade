@@ -1,22 +1,65 @@
-import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
+import { Pool } from "pg";
 
-// Serverless Postgres (Neon). The connection string comes from DATABASE_URL,
-// provisioned via the Vercel Marketplace. Initialised lazily so `next build`
-// and typechecking succeed before the env var is wired up.
+// Postgres through node-postgres (a pool), with the same call shape the code used
+// with the Neon HTTP driver:
+//   await sql`SELECT ... ${x}`            -> rows
+//   await sql.transaction([sql`...`, ...]) -> one rows array per statement, run in
+//                                            BEGIN/COMMIT on a single connection.
+// A query only runs when it is awaited, so building a list for transaction() is safe.
+// Initialised lazily so `next build` succeeds before DATABASE_URL is wired up.
 
-let _sql: NeonQueryFunction<false, false> | null = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
 
-function getSql(): NeonQueryFunction<false, false> {
+class Query<T = Row> implements PromiseLike<T[]> {
+  constructor(private pool: Pool, readonly text: string, readonly values: unknown[]) {}
+  then<A = T[], B = never>(ok?: ((rows: T[]) => A | PromiseLike<A>) | null, fail?: ((e: unknown) => B | PromiseLike<B>) | null): Promise<A | B> {
+    return this.pool.query(this.text, this.values).then((r) => r.rows as T[]).then(ok, fail);
+  }
+}
+
+export interface Sql {
+  <T = Row>(strings: TemplateStringsArray, ...values: unknown[]): Query<T>;
+  transaction(queries: Query<Row>[]): Promise<Row[][]>;
+}
+
+let _sql: Sql | null = null;
+
+function getSql(): Sql {
   if (_sql) return _sql;
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
-  _sql = neon(url);
+  const u = new URL(url);
+  const remote = /neon\.tech$/.test(u.hostname);
+  u.searchParams.delete("sslmode");
+  u.searchParams.delete("channel_binding");
+  const pool = new Pool({ connectionString: u.toString(), max: 10, ssl: remote ? { rejectUnauthorized: true } : false });
+  const tag = (<T = Row>(strings: TemplateStringsArray, ...values: unknown[]) => {
+    const text = strings.reduce((acc, part, i) => acc + part + (i < values.length ? `$${i + 1}` : ""), "");
+    return new Query<T>(pool, text, values);
+  }) as Sql;
+  tag.transaction = async (queries) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out: Row[][] = [];
+      for (const q of queries) out.push((await client.query(q.text, q.values)).rows);
+      await client.query("COMMIT");
+      return out;
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  };
+  _sql = tag;
   return _sql;
 }
 
 let migrated: Promise<void> | null = null;
 
-function ensureSchema(sql: NeonQueryFunction<false, false>): Promise<void> {
+function ensureSchema(sql: Sql): Promise<void> {
   if (migrated) return migrated;
   migrated = (async () => {
     await sql`
@@ -104,7 +147,7 @@ function ensureSchema(sql: NeonQueryFunction<false, false>): Promise<void> {
 
 // Returns the Neon query tag after guaranteeing the schema exists. All data
 // access goes through this so a cold serverless instance self-heals its tables.
-export async function db(): Promise<NeonQueryFunction<false, false>> {
+export async function db(): Promise<Sql> {
   const sql = getSql();
   await ensureSchema(sql);
   return sql;
