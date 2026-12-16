@@ -171,7 +171,8 @@ export async function getTransfermitPayment(paymentId: string): Promise<Transfer
  */
 export function verifyTransfermitSignature(rawBody: string, signatureHeader: string | null): boolean {
   const signingKey = getSigningKey();
-  if (!signingKey) return true;
+  // No key configured: refuse, otherwise anyone could mark orders as paid.
+  if (!signingKey) return false;
   if (!signatureHeader) return false;
 
   const expected = createHmac("sha256", signingKey).update(rawBody, "utf8").digest("hex");
