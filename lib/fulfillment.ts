@@ -1,14 +1,19 @@
-import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
 import { orderKeys, isKinguinConfigured } from "@/lib/kinguin";
 import { buildInvoice } from "@/lib/invoice";
 import { sendOrderEmail } from "@/lib/email";
 import type { CurrencyCode } from "@/lib/site-config";
 
-function demoKey(): string {
-  const block = () => randomBytes(2).toString("hex").toUpperCase();
-  return `${block()}-${block()}-${block()}-${block()}`;
+/**
+ * True only when keys come from Kinguin. Without it there is nothing real to
+ * deliver, so checkout and top-ups must stay closed.
+ */
+export function liveDelivery(): boolean {
+  return isKinguinConfigured() && process.env.KINGUIN_LIVE_ORDERS === "true";
 }
+
+export const PENDING_KEY_NOTE =
+  "Pending: our support team will deliver this key or refund you within 24 hours";
 
 export interface IssuedLine {
   name: string;
@@ -63,23 +68,25 @@ export async function completeOrderPayment(
 
   const lines: { id: number; product_id: string; name: string; qty: number; price_eur: number; key: string }[] = [];
   for (const item of itemRows) {
+    // Never invent a key: a paid line without a real key is left empty and
+    // flagged for manual delivery or a refund.
     let key = "";
-    if (isKinguinConfigured() && process.env.KINGUIN_LIVE_ORDERS === "true") {
+    if (liveDelivery()) {
       try {
         const res = await orderKeys(item.product_id, item.qty, item.price_eur);
         key = res.keys.join(", ");
       } catch (e) {
-        console.error("Kinguin order failed, falling back to demo key:", e);
-        key = demoKey();
+        console.error("Kinguin order failed:", e);
       }
-    } else {
-      key = demoKey();
+    }
+    if (!key) {
+      console.error(`MANUAL ACTION: paid order ${orderId} item ${item.id} has no key — deliver or refund`);
     }
     lines.push({ ...item, key });
   }
 
   await sql.transaction(
-    lines.map((l) => sql`UPDATE order_items SET game_key = ${l.key} WHERE id = ${l.id}`),
+    lines.map((l) => sql`UPDATE order_items SET game_key = ${l.key || null} WHERE id = ${l.id}`),
   );
 
   // Invoice + delivery email (non-blocking on email failure)
@@ -107,7 +114,7 @@ export async function completeOrderPayment(
     await sendOrderEmail(
       order.email,
       orderId,
-      lines.map((l) => ({ name: l.name, qty: l.qty, key: l.key })),
+      lines.map((l) => ({ name: l.name, qty: l.qty, key: l.key || PENDING_KEY_NOTE })),
       invoice,
     );
   } catch (e) {

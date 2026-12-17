@@ -9,6 +9,7 @@ import {
   normalizeTransfermitPaymentMethod,
 } from "@/lib/transfermit";
 import { completeTopupPayment, markPaymentStatus } from "@/lib/fulfillment";
+import { liveDelivery } from "@/lib/fulfillment";
 import { SITE } from "@/lib/site-config";
 
 function makeTopupId(): string {
@@ -34,6 +35,10 @@ function getClientIp(req: Request): string | undefined {
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+
+  if (!liveDelivery()) {
+    return NextResponse.json({ error: "Sales are temporarily paused. Please try again later." }, { status: 503 });
+  }
 
   if (!isTransfermitConfigured()) {
     return NextResponse.json({ error: "Payment gateway is temporarily unavailable" }, { status: 503 });

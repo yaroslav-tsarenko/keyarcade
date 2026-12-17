@@ -11,6 +11,7 @@ import {
   normalizeTransfermitPaymentMethod,
 } from "@/lib/transfermit";
 import { completeOrderPayment, markPaymentStatus } from "@/lib/fulfillment";
+import { liveDelivery } from "@/lib/fulfillment";
 import {
   CURRENCIES,
   PURCHASE_LIMITS,
@@ -68,6 +69,10 @@ export async function POST(req: Request) {
         promoCode?: string | null;
       }
     | null;
+
+  if (!liveDelivery()) {
+    return NextResponse.json({ error: "Sales are temporarily paused. Please try again later." }, { status: 503 });
+  }
 
   const cart = Array.isArray(body?.items) ? body.items : [];
   if (cart.length === 0) {
