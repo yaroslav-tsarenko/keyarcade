@@ -71,16 +71,22 @@ export async function completeOrderPayment(
     // Never invent a key: a paid line without a real key is left empty and
     // flagged for manual delivery or a refund.
     let key = "";
+    let kinguinOrder = "none";
     if (liveDelivery()) {
       try {
         const res = await orderKeys(item.product_id, item.qty, item.price_eur);
-        key = res.keys.join(", ");
+        kinguinOrder = res.orderId;
+        // A partial set is not a delivery: the customer gets the pending note
+        // and support sends the full set from the Kinguin order.
+        if (res.keys.length >= item.qty) key = res.keys.join(", ");
       } catch (e) {
         console.error("Kinguin order failed:", e);
       }
     }
     if (!key) {
-      console.error(`MANUAL ACTION: paid order ${orderId} item ${item.id} has no key — deliver or refund`);
+      console.error(
+        `MANUAL ACTION: paid order ${orderId} item ${item.id} has no key (Kinguin order ${kinguinOrder}) — deliver or refund`,
+      );
     }
     lines.push({ ...item, key });
   }

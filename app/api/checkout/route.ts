@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { isKinguinConfigured } from "@/lib/kinguin";
+import { getKinguinBalance, isKinguinConfigured } from "@/lib/kinguin";
 import { isSellable, resolveCheckoutLine } from "@/lib/catalog";
 import {
   createTransfermitPayment,
@@ -71,6 +71,7 @@ export async function POST(req: Request) {
     | null;
 
   if (!liveDelivery()) {
+    console.error("CHECKOUT BLOCKED: live Kinguin delivery is off (KINGUIN_LIVE_ORDERS is not \"true\" or Kinguin keys are missing)");
     return NextResponse.json({ error: "Sales are temporarily paused. Please try again later." }, { status: 503 });
   }
 
@@ -120,6 +121,21 @@ export async function POST(req: Request) {
     return NextResponse.json(
       { error: "One or more items in your cart are no longer available. Please remove them and try again." },
       { status: 400 },
+    );
+  }
+
+  // Each key is bought from the prepaid Kinguin wallet at no more than its
+  // retail price, so the wallet must cover the full retail value before the
+  // customer is charged. Unknown balance counts as empty.
+  const walletEur = await getKinguinBalance().catch((e) => {
+    console.error("Kinguin balance check failed:", e);
+    return 0;
+  });
+  if (walletEur < orderValue) {
+    console.error(`CHECKOUT BLOCKED: Kinguin wallet €${walletEur.toFixed(2)} < order €${orderValue.toFixed(2)} — top up the Kinguin balance`);
+    return NextResponse.json(
+      { error: "Sales are temporarily paused. Please try again later." },
+      { status: 503 },
     );
   }
 

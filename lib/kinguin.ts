@@ -184,31 +184,79 @@ export async function getProduct(id: string): Promise<KinguinProduct | null> {
   }
 }
 
+// Order and balance calls must never come from Next's fetch cache: a cached
+// "processing" status or an empty key list would stall delivery.
+async function liveApi<T>(path: string, init?: RequestInit, base = API_BASE): Promise<T> {
+  const res = await fetch(`${base}${path}`, {
+    ...init,
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      ...(await authHeaders()),
+      ...(init?.headers ?? {}),
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Kinguin API ${res.status} on ${path}: ${text.slice(0, 200)}`);
+  }
+  return (await res.json()) as T;
+}
+
+// Keys live under ESA v2 (`/v2/order/{id}/keys`); v1 has no such route.
+const API_BASE_V2 = API_BASE.replace(/\/v1\/?$/, "/v2");
+
+/** Prepaid Kinguin wallet balance in EUR. Every key is paid from it. */
+export async function getKinguinBalance(): Promise<number> {
+  const res = await liveApi<{ balance?: number }>(`/balance`);
+  return typeof res.balance === "number" ? res.balance : 0;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 // Places an order on Kinguin and returns the issued keys. Requires a funded
-// Kinguin balance and a live API key with the "order" scope.
+// Kinguin balance and a live API key with the "order" scope. `maxPriceEur` is
+// the per-unit ceiling: Kinguin charges its current price, never more than it.
+// An empty `keys` with an `orderId` means Kinguin took the order but has not
+// released the keys yet; they can be fetched later from the same order.
 export async function orderKeys(
   productId: string,
   qty: number,
-  priceEur: number,
+  maxPriceEur: number,
 ): Promise<{ orderId: string; keys: string[] }> {
-  // ESA v1 flow: create order → dispatch it → pull the issued serials.
-  const order = await api<{ orderId: string }>(`/order`, {
+  const kinguinId = Number(productId);
+  const product = Number.isInteger(kinguinId) && kinguinId > 0 ? { kinguinId } : { productId };
+  const order = await liveApi<{ orderId: string }>(`/order`, {
     method: "POST",
-    body: JSON.stringify({ products: [{ kinguinId: productId, qty, price: priceEur }] }),
+    body: JSON.stringify({ products: [{ ...product, qty, price: maxPriceEur }] }),
   });
-  await api<unknown>(`/order/${order.orderId}/dispatch`, { method: "POST" }).catch(() => null);
+
+  // Kinguin completes most orders within seconds; give it ~20 s.
+  let status = "";
+  for (let i = 0; i < 10; i++) {
+    const o = await liveApi<{ status?: string }>(`/order/${order.orderId}`).catch(() => null);
+    status = String(o?.status ?? "").toLowerCase();
+    if (status === "completed" || status === "canceled" || status === "cancelled" || status === "refunded") break;
+    await sleep(2000);
+  }
+  if (status !== "completed") {
+    console.error(`Kinguin order ${order.orderId} for product ${productId} is "${status || "unknown"}"`);
+    return { orderId: order.orderId, keys: [] };
+  }
+
   /* eslint-disable @typescript-eslint/no-explicit-any */
-  const dispatched = await api<any>(`/order/${order.orderId}/keys`);
-  const rows: any[] = Array.isArray(dispatched)
-    ? dispatched
-    : Array.isArray(dispatched?.keys)
-      ? dispatched.keys
-      : [];
+  const rows = await liveApi<any[]>(`/order/${order.orderId}/keys`, undefined, API_BASE_V2);
+  const keys = (Array.isArray(rows) ? rows : [])
+    // Image keys (scans of cards) cannot go into an email line; deliver those by hand.
+    .filter((k: any) => !k?.type || String(k.type).startsWith("text/"))
+    .map((k: any) => String(k?.serial ?? "").trim())
+    .filter(Boolean);
   /* eslint-enable @typescript-eslint/no-explicit-any */
-  return {
-    orderId: order.orderId,
-    keys: rows.map((k) => String(k.serial ?? k.key ?? k)).filter(Boolean),
-  };
+  if (keys.length < qty) {
+    console.error(`Kinguin order ${order.orderId}: ${keys.length}/${qty} text keys released`);
+  }
+  return { orderId: order.orderId, keys };
 }
 
 export function isKinguinConfigured(): boolean {
